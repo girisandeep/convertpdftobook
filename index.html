@@ -541,10 +541,16 @@ async function runJob(jobId) {
     : `Converting ${nPages} pages...`;
   showProgress(progressMsg, 60);
 
-  for (let i = 0; i < 120; i++) {
-    await sleep(3000);
-    const jobResp = await fetch(`${API}/jobs/${jobId}`, { headers: { 'X-Api-Key': getKey() } });
-    const job = await jobResp.json();
+  const key = getKey();   // keep polling as this user even if they sign out meanwhile
+  const deadline = Date.now() + 36 * 60e3;   // by then the server has finished or refunded the job
+  for (let i = 0; Date.now() < deadline; i++) {
+    await sleep(i < 100 ? 3000 : 10000);
+    let job;
+    try {
+      const jobResp = await fetch(`${API}/jobs/${jobId}`, { headers: { 'X-Api-Key': key } });
+      if (!jobResp.ok) continue;
+      job = await jobResp.json();
+    } catch (e) { continue; }   // brief network trouble
 
     if (job.status === 'completed') {
       showProgress('Done!', 100);
@@ -560,11 +566,14 @@ async function runJob(jobId) {
       dropzone.style.display = '';
       return;
     } else if (job.status === 'failed') {
-      throw new Error(job.error || 'Conversion failed');
+      refreshAccount();
+      showNotice(`The conversion failed: ${job.error || 'unknown error'}.`
+        + (job.credits_refunded ? ` Your ${job.credits_refunded} credits have been refunded.` : ''));
+      throw new Error('Conversion failed');
     }
     showProgress(progressMsg, 60 + Math.min(i, 30));
   }
-  throw new Error('Conversion timed out');
+  throw new Error('This is taking unusually long. If it fails, your credits are refunded automatically.');
 }
 
 document.getElementById('arxivForm').addEventListener('submit', e => {

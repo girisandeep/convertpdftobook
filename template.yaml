@@ -366,6 +366,11 @@ Resources:
       PackageType: Image
       MemorySize: 2048   # OCR (RapidOCR/onnxruntime) needs headroom
       Timeout: 900
+      EventInvokeConfig:
+        MaximumRetryAttempts: 0          # a PDF that timed out or ran out of memory will do so again
+        MaximumEventAgeInSeconds: 900    # with Timeout, bounds handler.STUCK_AFTER
+        DestinationConfig:
+          OnFailure: {Type: Lambda, Destination: !GetAtt ConvertFailedFn.Arn}
       Policies:
         - S3CrudPolicy: {BucketName: !Ref FilesBucket}
         - DynamoDBCrudPolicy: {TableName: !Ref JobsTable}
@@ -374,6 +379,22 @@ Resources:
       DockerTag: converter
       DockerContext: .
       Dockerfile: Dockerfile
+
+  ConvertFailedFn:   # refunds jobs whose converter died (timeout, out of memory)
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handler.handle_failed
+      CodeUri: .
+      Runtime: python3.12
+      Timeout: 120
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref JobsTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref UsersTable}
+      Events:
+        SafetyNet:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: "rate(1 hour)"
 
   GetJobFn:
     Type: AWS::Serverless::Function

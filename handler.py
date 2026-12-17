@@ -11,6 +11,7 @@ import uuid
 
 import boto3
 from botocore.config import Config
+from botocore.exceptions import ClientError
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -30,6 +31,8 @@ MAX_PAGES = int(os.environ.get("MAX_PAGES", "500"))
 UPLOAD_EXPIRY = 900  # 15 min
 DOWNLOAD_EXPIRY = 3600  # 1 hour
 COST_PER_PAGE = 1  # 1 credit = 1 page
+# Longest a job can legitimately be "converting": ConvertFn waits up to 15 min in the queue and runs up to 15.
+STUCK_AFTER = 35 * 60
 
 
 # ---------------------------------------------------------------------------
@@ -61,28 +64,81 @@ def _get_user(api_key: str) -> dict | None:
     return resp.get("Item")
 
 
-def _deduct_credits(api_key: str, amount: int) -> bool:
-    """Atomically deduct credits. Returns False if insufficient."""
-    table = dynamodb.Table(USERS_TABLE)
-    try:
-        table.update_item(
-            Key={"api_key": api_key},
-            UpdateExpression="SET credits = credits - :c",
-            ConditionExpression="credits >= :c",
-            ExpressionAttributeValues={":c": amount},
-        )
-        return True
-    except dynamodb.meta.client.exceptions.ConditionalCheckFailedException:
+def _transact(items: list[dict]) -> list[str] | None:
+    """Write all items or none. Returns None on success, else each item's failure code ("None" = fine)."""
+    for attempt in range(5):
+        try:
+            dynamodb.meta.client.transact_write_items(TransactItems=items)
+            return None
+        except ClientError as e:
+            if e.response["Error"]["Code"] != "TransactionCanceledException":
+                raise
+            codes = [r.get("Code", "None") for r in e.response.get("CancellationReasons", [])]
+            if "ConditionalCheckFailed" in codes:
+                return codes
+            if "TransactionConflict" not in codes or attempt == 4:
+                raise
+            time.sleep(0.1 * 2 ** attempt)   # another request touched the same item; try again
+
+
+def _charge_and_start(job_id: str, api_key: str, page_count: int, pages: int) -> str:
+    """Charge for a job and mark it converting, together and only once.
+
+    Returns "ok", "started" (someone already started it) or "credits" (balance too low)."""
+    cost = pages * COST_PER_PAGE
+    codes = _transact([
+        {"Update": {
+            "TableName": JOBS_TABLE, "Key": {"job_id": job_id},
+            "UpdateExpression": ("SET #s = :s, page_count = :p, pages_to_convert = :n, "
+                                 "#pa = :pa, credits_charged = :c, started_at = :t"),
+            "ConditionExpression": "#s = :pending",
+            "ExpressionAttributeNames": {"#s": "status", "#pa": "partial"},
+            "ExpressionAttributeValues": {
+                ":s": "converting", ":pending": "pending_upload", ":p": page_count, ":n": pages,
+                ":pa": pages < page_count, ":c": cost, ":t": int(time.time())},
+        }},
+        {"Update": {
+            "TableName": USERS_TABLE, "Key": {"api_key": api_key},
+            "UpdateExpression": "SET credits = credits - :c",
+            "ConditionExpression": "credits >= :c",
+            "ExpressionAttributeValues": {":c": cost},
+        }},
+    ])
+    if codes is None:
+        return "ok"
+    return "started" if codes[0] == "ConditionalCheckFailed" else "credits"
+
+
+def _fail_and_refund(job_id: str, error: str) -> bool:
+    """Mark a converting job failed and return its credits, together and only once."""
+    job = dynamodb.Table(JOBS_TABLE).get_item(Key={"job_id": job_id}, ConsistentRead=True).get("Item")
+    if not job or job.get("status") != "converting":
         return False
+    amount = int(job.get("credits_charged", 0))
 
+    def fail_job(refunded: int) -> dict:
+        return {"Update": {
+            "TableName": JOBS_TABLE, "Key": {"job_id": job_id},
+            "UpdateExpression": "SET #s = :s, #e = :e, completed_at = :t, credits_refunded = :c",
+            "ConditionExpression": "#s = :converting",
+            "ExpressionAttributeNames": {"#s": "status", "#e": "error"},
+            "ExpressionAttributeValues": {
+                ":s": "failed", ":converting": "converting", ":e": error[:500],
+                ":t": int(time.time()), ":c": refunded},
+        }}
 
-def _refund_credits(api_key: str, amount: int) -> None:
-    table = dynamodb.Table(USERS_TABLE)
-    table.update_item(
-        Key={"api_key": api_key},
-        UpdateExpression="SET credits = credits + :c",
-        ExpressionAttributeValues={":c": amount},
-    )
+    codes = _transact([fail_job(amount), {"Update": {
+        "TableName": USERS_TABLE, "Key": {"api_key": job["api_key"]},
+        "UpdateExpression": "SET credits = credits + :c",
+        "ConditionExpression": "attribute_exists(api_key)",
+        "ExpressionAttributeValues": {":c": amount},
+    }}])
+    if codes and codes[0] != "ConditionalCheckFailed":   # the account is gone: nobody to refund
+        amount, codes = 0, _transact([fail_job(0)])
+    if codes:
+        return False   # finished or refunded by someone else meanwhile
+    logger.warning("Job %s failed, %d credits refunded: %s", job_id, amount, error[:200])
+    return True
 
 
 def _auth(event: dict) -> tuple[dict | None, dict | None]:
@@ -311,7 +367,6 @@ def start_conversion(event, context):
         return _response(400, {"error": f"PDF has {page_count} pages (max {MAX_PAGES})"})
 
     # Convert as many pages as the user can pay for (first N pages if short on credits).
-    pages_to_convert = 0
     for _ in range(3):  # retry if a concurrent job changed the balance
         available = int((_get_user(user["api_key"]) or {}).get("credits", 0))
         pages_to_convert = min(page_count, available // COST_PER_PAGE)
@@ -322,35 +377,28 @@ def start_conversion(event, context):
                 "credits_available": available,
                 "page_count": page_count,
             })
-        if _deduct_credits(user["api_key"], pages_to_convert * COST_PER_PAGE):
+        outcome = _charge_and_start(job_id, user["api_key"], page_count, pages_to_convert)
+        if outcome == "ok":
             break
+        if outcome == "started":
+            return _response(409, {"error": "Job is already started"})
     else:
         return _response(409, {"error": "Credit balance changed; please retry"})
 
     cost = pages_to_convert * COST_PER_PAGE
     partial = pages_to_convert < page_count
 
-    table.update_item(
-        Key={"job_id": job_id},
-        UpdateExpression=("SET #s = :s, page_count = :p, pages_to_convert = :n, "
-                          "#pa = :pa, credits_charged = :c, started_at = :t"),
-        ExpressionAttributeNames={"#s": "status", "#pa": "partial"},
-        ExpressionAttributeValues={
-            ":s": "converting",
-            ":p": page_count,
-            ":n": pages_to_convert,
-            ":pa": partial,
-            ":c": cost,
-            ":t": int(time.time()),
-        },
-    )
-
     # Invoke the converter Lambda asynchronously
-    boto3.client("lambda").invoke(
-        FunctionName=os.environ["CONVERT_FUNCTION"],
-        InvocationType="Event",
-        Payload=json.dumps({"job_id": job_id}),
-    )
+    try:
+        boto3.client("lambda").invoke(
+            FunctionName=os.environ["CONVERT_FUNCTION"],
+            InvocationType="Event",
+            Payload=json.dumps({"job_id": job_id}),
+        )
+    except Exception:
+        logger.exception("Could not start the converter for job %s", job_id)
+        _fail_and_refund(job_id, "The conversion could not be started")
+        return _response(503, {"error": "Could not start the conversion, so you weren't charged. Please try again."})
 
     body = {
         "job_id": job_id,
@@ -374,7 +422,10 @@ def do_convert(event, context):
     """Actually convert the PDF to EPUB. Runs as a separate Lambda invocation."""
     job_id = event["job_id"]
     table = dynamodb.Table(JOBS_TABLE)
-    job = table.get_item(Key={"job_id": job_id})["Item"]
+    job = table.get_item(Key={"job_id": job_id}, ConsistentRead=True).get("Item")
+    if not job or job["status"] != "converting":   # already finished, or failed and refunded
+        logger.warning("Job %s is not waiting to be converted; skipping", job_id)
+        return
 
     import tempfile
     from pdf2epub.converter import convert, ConversionOptions
@@ -403,8 +454,10 @@ def do_convert(event, context):
         table.update_item(
             Key={"job_id": job_id},
             UpdateExpression="SET #s = :s, completed_at = :t, pages_converted = :p",
+            ConditionExpression="#s = :converting",
             ExpressionAttributeNames={"#s": "status"},
             ExpressionAttributeValues={
+                ":converting": "converting",
                 ":s": "completed",
                 ":t": int(time.time()),
                 ":p": report.pages,
@@ -414,22 +467,40 @@ def do_convert(event, context):
 
     except Exception as e:
         logger.exception("Job %s failed", job_id)
-        table.update_item(
-            Key={"job_id": job_id},
-            UpdateExpression="SET #s = :s, #e = :e, completed_at = :t",
-            ExpressionAttributeNames={"#s": "status", "#e": "error"},
-            ExpressionAttributeValues={
-                ":s": "failed",
-                ":e": str(e)[:500],
-                ":t": int(time.time()),
-            },
-        )
-        # Refund credits on failure
-        _refund_credits(job["api_key"], job.get("credits_charged", 0))
+        _fail_and_refund(job_id, str(e) or type(e).__name__)
 
     finally:
         import shutil
         shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def handle_failed(event, context):
+    """Refund jobs whose converter died without cleaning up after itself.
+
+    Called by Lambda right after ConvertFn times out, runs out of memory or can't be run at all
+    (its on-failure destination), and hourly as a safety net for anything that slipped through.
+    """
+    payload = event.get("requestPayload")
+    if payload is not None:
+        _fail_and_refund(payload["job_id"],
+                         "This document took too long or needed too much memory to convert")
+        return
+
+    table, start = dynamodb.Table(JOBS_TABLE), {}
+    while True:
+        page = table.scan(
+            FilterExpression="#s = :s AND started_at < :old",
+            ExpressionAttributeNames={"#s": "status"},
+            ExpressionAttributeValues={":s": "converting", ":old": int(time.time()) - STUCK_AFTER},
+            **start)
+        for job in page["Items"]:
+            try:
+                _fail_and_refund(job["job_id"], "The conversion did not finish")
+            except Exception:   # one bad job must not block the others
+                logger.exception("Could not refund stuck job %s", job["job_id"])
+        if "LastEvaluatedKey" not in page:
+            return
+        start = {"ExclusiveStartKey": page["LastEvaluatedKey"]}
 
 
 # ---------------------------------------------------------------------------
@@ -473,6 +544,7 @@ def get_job(event, context):
         )
     elif job["status"] == "failed":
         result["error"] = job.get("error")
+        result["credits_refunded"] = job.get("credits_refunded", 0)
 
     return _response(200, result)
 
