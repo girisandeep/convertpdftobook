@@ -142,6 +142,8 @@ footer a{color:var(--muted)}
 .account input[type=email]{padding:.55rem .8rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--card);color:var(--fg);font-size:.9rem;min-width:240px}
 .account button{padding:.55rem 1rem;border-radius:var(--radius);border:1px solid var(--accent);background:var(--accent);color:#fff;font-weight:600;cursor:pointer;font-size:.9rem}
 .account .linkbtn{background:none;border:none;color:var(--accent);cursor:pointer;font-size:.85rem;padding:0}
+.account .google-btn{display:inline-flex;align-items:center;gap:.6rem;margin-top:.7rem;padding:.55rem 1.1rem;background:#fff;color:#1f1f1f;border:1px solid #747775;border-radius:8px;font-size:.9rem;font-weight:500;cursor:pointer}
+.account .google-btn.hidden{display:none}
 .notice{margin:1rem auto 0;max-width:520px;padding:.7rem 1rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--card);font-size:.9rem;text-align:center;display:none}
 .notice.show{display:block}
 .hidden{display:none !important}
@@ -207,14 +209,16 @@ h2{font-size:1.6rem;font-weight:700;letter-spacing:-.02em}
 
     <div class="account" id="account">
       <div id="signupBox">
-        <div>Get <strong>50 free pages</strong> (your first paper, free) &mdash; enter your email to create an account.</div>
+        <div>Get <strong>50 free pages</strong> (your first paper, free). New or returning, sign in here:</div>
+        <button class="google-btn hidden" id="googleBtn" type="button">
+          <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+          Continue with Google</button>
         <form id="signupForm">
-          <input type="email" id="signupEmail" placeholder="you@university.edu" required>
-          <button type="submit">Get API key</button>
+          <input type="email" id="signupEmail" placeholder="you@university.edu" autocomplete="email" required>
+          <button type="submit" id="signupBtn">Email me a link</button>
         </form>
         <div style="font-size:.75rem;margin-top:.3rem">By signing up you agree to the <a href="/terms/">Terms</a> and <a href="/privacy/">Privacy Policy</a>.</div>
-        <div style="margin-top:.4rem">Already have an account? <button class="linkbtn" id="loginBtn" type="button">Email me a sign-in link</button>
-          &middot; <button class="linkbtn" id="haveKeyBtn" type="button">Use an API key</button></div>
+        <div style="margin-top:.4rem"><button class="linkbtn" id="haveKeyBtn" type="button">Use an API key instead</button></div>
       </div>
       <div id="accountBox" class="hidden">
         <span id="creditsText">&hellip;</span> &middot;
@@ -427,6 +431,8 @@ curl https://api.pdf2epub.com/v1/jobs/a1b2c3 -H "X-Api-Key: $KEY"
 // deploy.sh replaces the placeholder below with the deployed API URL.
 const API_RAW = '__API_URL__';
 const API = API_RAW.startsWith('__') ? '' : API_RAW;
+const GOOGLE_ID_RAW = '__GOOGLE_CLIENT_ID__';
+const GOOGLE_CLIENT_ID = GOOGLE_ID_RAW.startsWith('__') ? '' : GOOGLE_ID_RAW;   // empty hides the button
 
 const dropzone = document.getElementById('dropzone');
 const fileInput = document.getElementById('fileInput');
@@ -456,7 +462,7 @@ function ready() {
     return false;
   }
   if (!getKey()) {
-    showNotice('Enter your email below to get 50 free pages first.');
+    showNotice('Sign in below to get 50 free pages first.');
     document.getElementById('signupEmail').focus();
     return false;
   }
@@ -565,7 +571,7 @@ document.getElementById('arxivForm').addEventListener('submit', e => {
   e.preventDefault();
   const v = document.getElementById('arxivInput').value.trim();
   if (!v) return;
-  if (!getKey()) pendingArxiv = v;   // convert right after signup
+  if (!getKey()) setPendingArxiv(v);   // convert right after sign-in
   handleArxiv(v);
 });
 
@@ -597,64 +603,104 @@ async function refreshAccount() {
   if (!key || !API) return;
   try {
     const r = await fetch(`${API}/me`, { headers: { 'X-Api-Key': key } });
-    if (r.status === 401) { showNotice('Saved API key is invalid; please sign up again.'); setKey(''); return; }
+    if (r.status === 401) { showNotice('Saved API key is invalid; please sign in again.'); setKey(''); return; }
     const me = await r.json();
     document.getElementById('creditsText').textContent = `${me.credits} page credits` + (me.email ? ` (${me.email})` : '');
     document.getElementById('keyText').textContent = key;
   } catch (e) { /* offline; ignore */ }
 }
 
+async function postJson(path, body) {
+  const r = await fetch(`${API}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return { ok: r.ok, status: r.status, d: await r.json() };
+}
+
+// A paper asked for before signing in. Kept in localStorage because the sign-in link opens a new tab.
+function setPendingArxiv(link) {
+  localStorage.setItem('p2e_pending_arxiv', JSON.stringify({ link, at: Date.now() }));
+}
+function takePendingArxiv() {
+  const raw = localStorage.getItem('p2e_pending_arxiv');
+  localStorage.removeItem('p2e_pending_arxiv');
+  try {
+    const p = JSON.parse(raw);
+    return p && Date.now() - p.at < 3600e3 ? p.link : '';
+  } catch (e) { return ''; }
+}
+
+function signedIn(d) {
+  setKey(d.api_key);
+  const link = takePendingArxiv();
+  showNotice(d.created
+    ? `Welcome! Your account (${d.email}) has ${d.credits} free pages.` + (link ? '' : ' Drop a PDF above to convert it.')
+    : `Signed in as ${d.email}. You have ${d.credits} page credits.`);
+  if (link) handleArxiv(link);
+}
+
 document.getElementById('signupForm').addEventListener('submit', async e => {
   e.preventDefault();
   if (!API) { showNotice('Deploy the service to enable signup.'); return; }
   const email = document.getElementById('signupEmail').value.trim();
-  const r = await fetch(`${API}/signup`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email }),
-  });
-  const d = await r.json();
-  if (r.status === 409) { await sendLoginLink(email); return; }
-  if (!r.ok) { showNotice(d.error || 'Signup failed'); return; }
-  setKey(d.api_key);
-  showNotice(`Account created with ${d.credits} free pages. You're signed in on this browser; on another device, use "Email me a sign-in link".`);
-  if (pendingArxiv) { const v = pendingArxiv; pendingArxiv = ''; handleArxiv(v); }
+  const btn = document.getElementById('signupBtn');
+  btn.disabled = true;
+  try {
+    const { ok, d } = await postJson('/login', { email });
+    showNotice(ok ? `Check ${email} (and the spam folder). ${d.message}` : (d.error || 'Could not send the sign-in link'));
+  } catch (err) {
+    showNotice('Could not reach the server. Please try again.');
+  } finally { btn.disabled = false; }
 });
-
-async function sendLoginLink(email) {
-  if (!API) return;
-  if (!email || !email.includes('@')) {
-    showNotice('Enter your email address in the box above, then click "Email me a sign-in link".');
-    document.getElementById('signupEmail').focus();
-    return;
-  }
-  const r = await fetch(`${API}/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email }),
-  });
-  const d = await r.json();
-  showNotice(r.ok ? `Check ${email} — ${d.message}` : (d.error || 'Could not send the sign-in link'));
-}
-document.getElementById('loginBtn').addEventListener('click', () =>
-  sendLoginLink(document.getElementById('signupEmail').value.trim()));
 
 // Arriving from a sign-in email
 (async function handleLoginLink() {
-  const params = new URLSearchParams(location.search);
-  const token = params.get('login');
+  const token = new URLSearchParams(location.search).get('login');
   if (!token || !API) return;
   history.replaceState(null, '', location.pathname + location.hash);
-  const r = await fetch(`${API}/login/verify`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token }),
-  });
-  const d = await r.json();
-  if (!r.ok) { showNotice(d.error || 'Sign-in failed'); return; }
-  setKey(d.api_key);
-  showNotice(`Signed in as ${d.email}. You have ${d.credits} page credits.`);
+  try {
+    const { ok, d } = await postJson('/login/verify', { token });
+    if (ok) signedIn(d); else showNotice(d.error || 'Sign-in failed');
+  } catch (err) { showNotice('Sign-in failed. Please request a new link.'); }
 })();
+
+// Google sign-in: a plain redirect, so no Google script runs on this page.
+document.getElementById('googleBtn').classList.toggle('hidden', !GOOGLE_CLIENT_ID);
+document.getElementById('googleBtn').addEventListener('click', () => {
+  const state = crypto.randomUUID(), nonce = crypto.randomUUID();
+  sessionStorage.setItem('p2e_google', JSON.stringify({ state, nonce }));
+  location.href = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
+    client_id: GOOGLE_CLIENT_ID, redirect_uri: `${location.origin}/`,
+    response_type: 'id_token', scope: 'openid email', prompt: 'select_account', state, nonce,
+  });
+});
+(async function handleGoogleReturn() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  if (!p.has('state') || !(p.has('id_token') || p.has('error'))) return;
+  history.replaceState(null, '', location.pathname);
+  let saved = null;
+  try { saved = JSON.parse(sessionStorage.getItem('p2e_google')); } catch (e) { /* treated as missing */ }
+  sessionStorage.removeItem('p2e_google');
+  if (!saved || saved.state !== p.get('state') || p.has('error')) {
+    showNotice('Google sign-in was cancelled or failed. Please try again, or use the email link.');
+    return;
+  }
+  try {
+    const { ok, status, d } = await postJson('/login/google', { credential: p.get('id_token'), nonce: saved.nonce });
+    if (status === 202) showNotice(`One more step: check ${d.email}. ${d.message}`);
+    else if (ok) signedIn(d);
+    else showNotice(d.error || 'Google sign-in failed');
+  } catch (err) { showNotice('Google sign-in failed. Please try again.'); }
+})();
+
+// Signed in (or out) in another tab, e.g. by opening the emailed link
+window.addEventListener('storage', e => {
+  if (e.key !== 'pdf2epub_key') return;
+  refreshAccount();
+  if (e.newValue) showNotice("You're signed in.");
+});
 document.getElementById('haveKeyBtn').addEventListener('click', () => {
   const k = (prompt('Paste your API key (starts with p2e_)') || '').trim();
   if (k) setKey(k);
@@ -667,7 +713,7 @@ document.getElementById('logoutBtn').addEventListener('click', () => setKey(''))
 async function buyCredits(pack) {
   if (!API) { showNotice('Deploy the service first to enable payments.'); return; }
   if (!getKey()) {
-    showNotice('Create a free account first (enter your email above), then buy credits.');
+    showNotice('Sign in first (above), then buy credits.');
     document.getElementById('signupEmail').scrollIntoView({ behavior: 'smooth', block: 'center' });
     return;
   }
@@ -698,7 +744,6 @@ async function buyCredits(pack) {
 })();
 
 // Arriving at /abs/<arxiv id> or /pdf/<arxiv id> (arxiv.org link with our domain swapped in)
-let pendingArxiv = '';
 (function handleArxivPath() {
   const m = location.pathname.match(/^\/(?:abs|pdf)\/(.+?)(?:\.pdf)?\/?$/);
   if (!m) return;
@@ -708,8 +753,8 @@ let pendingArxiv = '';
   document.title = `arXiv:${id} → EPUB · convertpdftobook.com`;
   if (!API) return;
   if (!getKey()) {
-    pendingArxiv = link;
-    showNotice(`Enter your email below to get 50 free pages; arXiv:${id} will start converting right away.`);
+    setPendingArxiv(link);
+    showNotice(`Sign in below to get 50 free pages; arXiv:${id} will start converting right after.`);
     document.getElementById('signupEmail').focus();
     return;
   }

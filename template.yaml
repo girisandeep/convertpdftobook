@@ -42,10 +42,15 @@ Parameters:
     Type: String
     Default: ""
     Description: Comma-separated addresses for the weekly KPI email (needs DomainName for the sender). Empty = no report.
+  GoogleClientId:
+    Type: String
+    Default: ""
+    Description: Google OAuth web client ID (public, not a secret) for "Continue with Google". Empty = button hidden.
 
 Conditions:
   HasSiteUrl: !Not [!Equals [!Ref SiteUrl, ""]]
   HasDomain: !Not [!Equals [!Ref DomainName, ""]]
+  HasGoogle: !Not [!Equals [!Ref GoogleClientId, ""]]
   HasReportEmail: !And [!Condition HasDomain, !Not [!Equals [!Ref ReportEmail, ""]]]
 
 Resources:
@@ -436,7 +441,6 @@ Resources:
           MAIL_FROM: !If [HasDomain, !Sub "no-reply@${DomainName}", ""]
           SITE_NAME: !If [HasDomain, !Ref DomainName, "pdf2epub"]
       Policies:
-        - DynamoDBCrudPolicy: {TableName: !Ref UsersTable}
         - DynamoDBCrudPolicy: {TableName: !Ref JobsTable}
         - Statement:
             - Effect: Allow
@@ -448,6 +452,39 @@ Resources:
           Properties:
             ApiId: !Ref Api
             Path: /login
+            Method: POST
+        Signup:   # same thing: the account is created when the link is opened
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /signup
+            Method: POST
+
+  GoogleLoginFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: auth.google_login
+      CodeUri: .
+      Runtime: python3.12
+      Environment:
+        Variables:
+          GOOGLE_CLIENT_ID: !Ref GoogleClientId
+          SITE_URL: !If [HasSiteUrl, !Ref SiteUrl, !If [HasDomain, !Sub "https://${DomainName}", !Sub "https://${SiteDistribution.DomainName}"]]
+          MAIL_FROM: !If [HasDomain, !Sub "no-reply@${DomainName}", ""]
+          SITE_NAME: !If [HasDomain, !Ref DomainName, "pdf2epub"]
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref UsersTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref JobsTable}
+        - Statement:
+            - Effect: Allow
+              Action: ses:SendEmail
+              Resource: !Sub "arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/*"
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /login/google
             Method: POST
 
   WeeklyReportFn:
@@ -485,7 +522,7 @@ Resources:
       Runtime: python3.12
       Policies:
         - DynamoDBCrudPolicy: {TableName: !Ref JobsTable}
-        - DynamoDBReadPolicy: {TableName: !Ref UsersTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref UsersTable}  # creates the account on first sign-in
       Events:
         Api:
           Type: HttpApi
@@ -495,22 +532,6 @@ Resources:
             Method: POST
 
   # ---------- Stripe ----------
-  CreateApiKeyFn:
-    Type: AWS::Serverless::Function
-    Properties:
-      Handler: stripe_webhook.create_api_key
-      CodeUri: .
-      Runtime: python3.12
-      Policies:
-        - DynamoDBCrudPolicy: {TableName: !Ref UsersTable}
-      Events:
-        Api:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref Api
-            Path: /signup
-            Method: POST
-
   CreateCheckoutFn:
     Type: AWS::Serverless::Function
     Properties:
@@ -550,6 +571,9 @@ Resources:
             Method: POST
 
 Outputs:
+  GoogleClientId:
+    Condition: HasGoogle
+    Value: !Ref GoogleClientId
   ApiUrl:
     Description: API endpoint
     Value: !If

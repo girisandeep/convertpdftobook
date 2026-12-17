@@ -1,4 +1,4 @@
-"""Signup, Stripe Checkout, and Stripe webhook handlers for credit purchases."""
+"""Stripe Checkout and webhook handlers for credit purchases."""
 from __future__ import annotations
 
 import base64
@@ -8,7 +8,6 @@ from decimal import Decimal
 import logging
 import os
 import time
-import uuid
 
 import boto3
 import stripe
@@ -23,7 +22,6 @@ USERS_TABLE = os.environ.get("USERS_TABLE", "pdf2epub-users")
 JOBS_TABLE = os.environ.get("JOBS_TABLE", "pdf2epub-jobs")
 SSM_PREFIX = os.environ.get("SSM_PREFIX", "/pdf2epub").rstrip("/")
 SITE_URL = os.environ.get("SITE_URL", "").rstrip("/")
-FREE_CREDITS = int(os.environ.get("FREE_CREDITS", "50"))
 
 # Single source of truth for packs. Amounts are in cents (USD).
 CREDIT_PACKS = {
@@ -200,43 +198,4 @@ def create_checkout(event, context):
         "checkout_url": session.url,
         "credits": cfg["credits"],
         "price_usd": cfg["price"] / 100,
-    })
-
-
-# ---------------------------------------------------------------------------
-# POST /signup  {"email": "..."}
-# ---------------------------------------------------------------------------
-
-def create_api_key(event, context):
-    """Create a new user account with an API key and a small free trial."""
-    try:
-        body = json.loads(_raw_body(event) or "{}")
-    except json.JSONDecodeError:
-        body = {}
-    email = str(body.get("email") or "").strip().lower()
-    if not email or "@" not in email or len(email) > 254:
-        return _response(400, {"error": "Valid email required"})
-
-    table = dynamodb.Table(USERS_TABLE)
-    existing = table.query(
-        IndexName="email-index",
-        KeyConditionExpression="email = :e",
-        ExpressionAttributeValues={":e": email},
-        Limit=1,
-    )
-    if existing.get("Items"):
-        return _response(409, {"error": "An account already exists for this email"})
-
-    api_key = f"p2e_{uuid.uuid4().hex}"
-    table.put_item(Item={
-        "api_key": api_key,
-        "email": email,
-        "credits": FREE_CREDITS,
-        "created_at": int(time.time()),
-    })
-
-    return _response(201, {
-        "api_key": api_key,
-        "credits": FREE_CREDITS,
-        "message": f"Account created with {FREE_CREDITS} free page credits",
     })

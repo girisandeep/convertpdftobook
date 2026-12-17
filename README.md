@@ -9,7 +9,7 @@ open-source [pdf2epub](https://github.com/girisandeep/pdf2epub) converter.
 
 One CloudFormation stack (`pdf2epub-service`) containing:
 
-- **HTTP API** (`/signup`, `/me`, `/convert`, `/jobs/{id}`, `/jobs/{id}/start`, `/buy`, `/stripe/webhook`)
+- **HTTP API** (`/login` (also `/signup`), `/login/verify`, `/login/google`, `/me`, `/convert`, `/jobs/{id}`, `/jobs/{id}/start`, `/buy`, `/stripe/webhook`)
 - **Lambdas**: small zip functions for the API plus a container-image function that runs the converter
 - **S3** bucket for uploads/results (auto-expire after 1 and 7 days), **DynamoDB** tables for users and jobs
 - **Landing page**: private S3 bucket + CloudFront (HTTPS); `deploy.sh` uploads `index.html` with the API URL filled in
@@ -72,7 +72,7 @@ Lambdas cache secrets per container; to pick up a changed secret immediately, ru
 
 ### 5. Test end to end (test mode)
 
-1. Open the Site URL, enter an email -> you get 50 free credits.
+1. Open the Site URL, enter an email and open the link it sends -> you get 50 free credits.
 2. Drop a small PDF -> it converts and the EPUB downloads.
 3. Click **Buy credits** -> on Stripe Checkout pay with card `4242 4242 4242 4242`, any future date, any CVC.
 4. You land back on the site; the balance increases within a few seconds.
@@ -99,6 +99,11 @@ parameter_overrides = "DomainName=example.com HostedZoneId=Z0123456789 ReportEma
 
 The stack then creates the certificate, DNS records, `api.` domain and email identity for sign-in links. `ReportEmail` is optional
 (weekly numbers). New SES accounts can email only verified addresses until AWS grants production access.
+
+**Sign-in needs `DomainName`** (it is the sender of the emailed links) or Google. For "Continue with Google", create an OAuth
+client of type *Web application* in Google Cloud Console, add `https://example.com/` and `https://www.example.com/` as authorized
+redirect URIs, and add `GoogleClientId=...apps.googleusercontent.com` to `parameter_overrides`. The client ID is public; the
+client secret isn't used.
 
 ## Updating
 

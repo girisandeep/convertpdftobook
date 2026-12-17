@@ -232,9 +232,10 @@ def cmd_delete(args) -> None:
     """
     u = _resolve(args.user)
     key, email = u["api_key"], u.get("email", "-")
-    items = _scan(JOBS, FilterExpression=Attr("api_key").eq(key))
+    items = _scan(JOBS, FilterExpression=Attr("api_key").eq(key) | Attr("email").eq(email))
     jobs = [i for i in items if "#" not in i["job_id"]]
-    tokens = [i for i in items if i["job_id"].startswith("login#")]
+    # account# is the one-account-per-email marker; leaving it would block signing up again
+    tokens = [i for i in items if i["job_id"].startswith(("login#", "account#"))]
     kept = [i for i in items if i["job_id"].startswith(("stripe#", "admin#"))]
 
     bucket = _physical("FilesBucket")
@@ -248,7 +249,7 @@ def cmd_delete(args) -> None:
     objects = sorted(set(objects))
 
     print(f"Delete account {email} ({_short(key)}), {int(u.get('credits', 0))} credits:")
-    print(f"  {len(jobs)} job records, {len(tokens)} sign-in tokens, {len(objects)} stored files")
+    print(f"  {len(jobs)} job records, {len(tokens)} sign-in records, {len(objects)} stored files")
     print(f"  kept: {len(kept)} purchase/audit records (no email in them)")
     if not args.yes:
         if input(f"Type the email ({email}) to confirm: ").strip().lower() != str(email).lower():

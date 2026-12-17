@@ -1,2 +1,3 @@
 boto3>=1.34
 stripe>=10.0
+google-auth[requests]>=2.30

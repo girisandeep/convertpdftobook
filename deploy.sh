@@ -41,10 +41,12 @@ SITE_URL="$(output SiteUrl)"
 SITE_BUCKET="$(output SiteBucketName)"
 DIST_ID="$(output SiteDistributionId)"
 WEBHOOK_URL="$(output StripeWebhookUrl)"
+GOOGLE_CLIENT_ID="$(output GoogleClientId)"   # empty = no Google button
 
 echo "Publishing landing page..."
 mkdir -p .aws-sam/site
 sed -e "s#__API_URL__#${API_URL}#g" \
+    -e "s#__GOOGLE_CLIENT_ID__#${GOOGLE_CLIENT_ID}#g" \
     -e "s#https://api.pdf2epub.com/v1#${API_URL}#g" \
     index.html > .aws-sam/site/index.html
 aws s3 cp .aws-sam/site/index.html "s3://${SITE_BUCKET}/index.html" \

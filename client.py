@@ -26,9 +26,8 @@ def signup(email: str) -> None:
     r = requests.post(f"{API_URL}/signup", json={"email": email})
     data = r.json()
     if r.ok:
-        print(f"API Key: {data['api_key']}")
-        print(f"Credits: {data['credits']}")
-        print(f"\nExport it:  export PDF2EPUB_KEY={data['api_key']}")
+        print(data["message"])
+        print("Open the link, click 'Show API key' on the site, then:  export PDF2EPUB_KEY=<your key>")
     else:
         print(f"Error: {data.get('error')}", file=sys.stderr)
 
@@ -127,7 +126,7 @@ def main():
     ap = argparse.ArgumentParser(description="pdf2epub service client")
     sub = ap.add_subparsers(dest="cmd")
 
-    p = sub.add_parser("signup", help="Create account")
+    p = sub.add_parser("signup", help="Email a link that creates your account")
     p.add_argument("email")
 
     p = sub.add_parser("convert", help="Convert a PDF")
