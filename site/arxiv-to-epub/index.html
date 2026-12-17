@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>arXiv to EPUB: read arXiv papers on Kindle, Kobo and phones</title>
+<meta name="description" content="Convert any arXiv paper to EPUB by changing one word in the link: convertpdftobook.com/abs/&lt;id&gt;. Columns, equations and tables preserved.">
+<link rel="canonical" href="https://convertpdftobook.com/arxiv-to-epub/">
+<meta property="og:title" content="arXiv to EPUB: read arXiv papers on Kindle, Kobo and phones">
+<meta property="og:description" content="Convert any arXiv paper to EPUB by changing one word in the link: convertpdftobook.com/abs/&lt;id&gt;. Columns, equations and tables preserved.">
+<meta property="og:url" content="https://convertpdftobook.com/arxiv-to-epub/">
+<meta property="og:type" content="article">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Which arXiv papers work?", "acceptedAnswer": {"@type": "Answer", "text": "Any paper that has a PDF on arXiv. Papers with heavy math, tables and two-column layouts are exactly what the converter is built for."}}, {"@type": "Question", "name": "Is it free?", "acceptedAnswer": {"@type": "Answer", "text": "Your first 50 pages are free, which covers most papers. After that, 100 pages cost $2."}}, {"@type": "Question", "name": "Do you use arXiv's API politely?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Papers are fetched one at a time from arXiv's export server, only when you ask for one."}}]}</script>
+<style>*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#fafaf9;--fg:#1c1917;--muted:#78716c;--accent:#b45309;--accent-hover:#92400e;--card:#fff;--border:#e7e5e4;--radius:10px}
+@media(prefers-color-scheme:dark){:root{--bg:#1c1917;--fg:#fafaf9;--muted:#a8a29e;--accent:#f59e0b;--accent-hover:#fbbf24;--card:#292524;--border:#44403c}}
+html{font-size:17px}body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--fg);line-height:1.65;-webkit-font-smoothing:antialiased}
+a{color:var(--accent);text-decoration:none}a:hover{color:var(--accent-hover);text-decoration:underline}
+.container{max-width:720px;margin:0 auto;padding:0 1.5rem}
+nav{border-bottom:1px solid var(--border);padding:.8rem 0}nav .container{display:flex;justify-content:space-between;align-items:center}
+.logo{font-weight:700;font-size:1.1rem;letter-spacing:-.02em;color:var(--fg)}.logo span{color:var(--accent)}.logo:hover{text-decoration:none;color:var(--fg)}
+nav .links{display:flex;gap:1.5rem;font-size:.9rem}nav .links a{color:var(--muted)}
+main{padding:3rem 0}h1{font-size:2rem;line-height:1.2;letter-spacing:-.02em}
+.lede{font-size:1.1rem;color:var(--muted);margin-top:.6rem}
+.btn{display:inline-block;margin-top:1.4rem;padding:.75rem 1.4rem;background:var(--accent);color:#fff;border-radius:var(--radius);font-weight:600}
+.btn:hover{background:var(--accent-hover);color:#fff;text-decoration:none}
+.note{font-size:.85rem;color:var(--muted);margin-top:.5rem}
+h2{font-size:1.25rem;margin:2.4rem 0 .5rem}h3{font-size:1rem;margin-top:1.2rem}
+p,ol,ul{margin-top:.6rem}ol,ul{padding-left:1.3rem}li{margin-top:.35rem}
+code{background:var(--card);border:1px solid var(--border);border-radius:4px;padding:0 .3rem;font-size:.9em}
+.cta{margin-top:2.5rem;padding:1.2rem 1.4rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--card)}
+.related{margin-top:2.5rem;font-size:.9rem;color:var(--muted)}
+footer{border-top:1px solid var(--border);padding:2rem 0;color:var(--muted);font-size:.85rem;text-align:center}</style>
+</head>
+<body>
+<nav><div class="container">
+  <a class="logo" href="/">ConvertPDF<span>to</span>Book</a>
+  <div class="links"><a href="/papers/">Free samples</a><a href="/#pricing">Pricing</a><a href="/">Convert a PDF</a></div>
+</div></nav>
+<main><div class="container">
+<h1>arXiv to EPUB</h1>
+<p class="lede">Read arXiv papers on your e-reader. Replace arxiv.org with convertpdftobook.com in any paper link and get a reflowable EPUB.</p>
+<a class="btn" href="/">Convert a PDF now</a>
+<p class="note">First 50 pages free &middot; no subscription &middot; files deleted automatically</p>
+
+<h2>The one-word trick</h2>
+<p>Take any arXiv link and swap the domain:</p>
+<p><code>arxiv.org/abs/1706.03762</code> &rarr; <a href="/abs/1706.03762"><code>convertpdftobook.com/abs/1706.03762</code></a></p>
+<p>It works for <code>/abs/</code> and <code>/pdf/</code> links, with or without a version number (<code>v2</code>), and for old-style IDs like
+<code>hep-th/9901001</code>. The paper's title and authors are filled into the e-book automatically. You can also paste an arXiv
+link into the box on the <a href="/">home page</a>.</p>
+<h2>Why PDFs are hard to read on e-readers</h2>
+<p>A PDF is a fixed page: every word sits at an exact position on a letter- or A4-sized sheet. On a 6–7&Prime; e-ink screen that page is
+shrunk until the text is tiny, and you end up zooming and panning around each page. Two-column papers are worse. An EPUB is
+<b>reflowable</b>: the text wraps to fit your screen, and you choose the font, size and margins.</p>
+<p>Simple converters just pull the text out of the PDF in reading order and lose the structure. They mix up columns, break
+paragraphs at every line, and scatter headers, page numbers and footnotes through the text. ConvertPDFtoBook analyses the layout
+of each page instead. It detects columns, headings, tables, figures with captions, equations and footnotes, and rebuilds them
+as a properly structured e-book with a table of contents.</p>
+<h2>Then send it to your device</h2>
+<ul>
+<li><b>Kindle:</b> upload the EPUB at <code>amazon.com/sendtokindle</code> or email it to your Send-to-Kindle address. See <a href="/pdf-to-kindle/">PDF to Kindle</a>.</li>
+<li><b>Kobo:</b> copy it over USB or use Dropbox. See <a href="/pdf-to-kobo/">PDF to Kobo</a>.</li>
+<li><b>Phone or tablet:</b> open it in Apple Books, Google Play Books or any EPUB reader.</li>
+</ul>
+<h2>See the quality first</h2>
+<p>Download free EPUBs of well-known papers (Chain-of-Thought, ReAct, LLaMA, DPO, Mamba, KAN) from the
+<a href="/papers/">sample library</a>, no signup needed.</p>
+<div class="cta"><b>Try it on your own PDF.</b> Your first 50 pages are free, no card needed.
+For arXiv papers, just replace <code>arxiv.org</code> with <code>convertpdftobook.com</code> in the link.
+<br><a class="btn" href="/">Convert a PDF to EPUB</a></div>
+<h2>Questions</h2>
+<h3>Which arXiv papers work?</h3><p>Any paper that has a PDF on arXiv. Papers with heavy math, tables and two-column layouts are exactly what the converter is built for.</p><h3>Is it free?</h3><p>Your first 50 pages are free, which covers most papers. After that, 100 pages cost $2.</p><h3>Do you use arXiv&#x27;s API politely?</h3><p>Yes. Papers are fetched one at a time from arXiv&#x27;s export server, only when you ask for one.</p>
+<p class="related">More guides: <a href="/pdf-to-epub/">Convert PDF to EPUB</a> &middot; <a href="/pdf-to-kindle/">Read PDFs on your Kindle</a> &middot; <a href="/pdf-to-kobo/">Read PDFs on your Kobo</a> &middot; <a href="/papers/">Free sample EPUBs</a></p>
+</div></main>
+<footer><div class="container"><a href="/">convertpdftobook.com</a> &middot; <a href="/privacy/">Privacy</a> &middot; <a href="/terms/">Terms</a> &middot; <a href="/refunds/">Refunds</a></div></footer>
+<!-- Cloudflare Web Analytics (cookieless) --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "3f3d0c3fd965457d81c5a4b8b570922b"}'></script><!-- End Cloudflare Web Analytics -->
+</body>
+</html>

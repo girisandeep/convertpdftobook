@@ -1,0 +1,570 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: pdf2epub conversion service
+
+Globals:
+  Function:
+    Architectures: [arm64]
+    Timeout: 30
+    MemorySize: 256
+    Environment:
+      Variables:
+        BUCKET: !Ref FilesBucket
+        JOBS_TABLE: !Ref JobsTable
+        USERS_TABLE: !Ref UsersTable
+        SSM_PREFIX: !Ref SsmPrefix
+        FREE_CREDITS: !Ref FreeCredits
+
+Parameters:
+  FreeCredits:
+    Type: Number
+    Default: 50
+    Description: Credits (pages) granted on signup.
+  SsmPrefix:
+    Type: String
+    Default: /pdf2epub
+    Description: >-
+      SSM Parameter Store prefix holding SecureString secrets
+      <prefix>/stripe_secret_key and <prefix>/stripe_webhook_secret.
+  SiteUrl:
+    Type: String
+    Default: ""
+    Description: Override for the landing page URL. Leave empty to derive it from DomainName (or CloudFront).
+  DomainName:
+    Type: String
+    Default: ""
+    Description: Custom domain, e.g. convertpdftobook.com. Serves the site on it and www., and the API on api.
+  HostedZoneId:
+    Type: String
+    Default: ""
+    Description: Route 53 hosted zone ID for DomainName (required when DomainName is set).
+  ReportEmail:
+    Type: String
+    Default: ""
+    Description: Comma-separated addresses for the weekly KPI email (needs DomainName for the sender). Empty = no report.
+
+Conditions:
+  HasSiteUrl: !Not [!Equals [!Ref SiteUrl, ""]]
+  HasDomain: !Not [!Equals [!Ref DomainName, ""]]
+  HasReportEmail: !And [!Condition HasDomain, !Not [!Equals [!Ref ReportEmail, ""]]]
+
+Resources:
+  # ---------- Storage ----------
+  FilesBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: CleanupUploads
+            Prefix: uploads/
+            Status: Enabled
+            ExpirationInDays: 1
+          - Id: CleanupResults
+            Prefix: results/
+            Status: Enabled
+            ExpirationInDays: 7
+      CorsConfiguration:
+        CorsRules:
+          - AllowedOrigins: ["*"]
+            AllowedMethods: [PUT, GET]
+            AllowedHeaders: ["*"]
+            MaxAge: 3600
+
+  JobsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: job_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: job_id
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+  UsersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: api_key
+          AttributeType: S
+        - AttributeName: email
+          AttributeType: S
+      KeySchema:
+        - AttributeName: api_key
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: email-index
+          KeySchema:
+            - AttributeName: email
+              KeyType: HASH
+          Projection:
+            ProjectionType: KEYS_ONLY
+
+  # ---------- Landing page (S3 + CloudFront) ----------
+  SiteBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  SiteOAC:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${AWS::StackName}-site-oac"
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  SiteDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        DefaultRootObject: index.html
+        Aliases: !If
+          - HasDomain
+          - [!Ref DomainName, !Sub "www.${DomainName}"]
+          - !Ref AWS::NoValue
+        ViewerCertificate: !If
+          - HasDomain
+          - AcmCertificateArn: !Ref Certificate
+            SslSupportMethod: sni-only
+            MinimumProtocolVersion: TLSv1.2_2021
+          - !Ref AWS::NoValue
+        HttpVersion: http2and3
+        PriceClass: PriceClass_100
+        Origins:
+          - Id: site
+            DomainName: !GetAtt SiteBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt SiteOAC.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ""
+        DefaultCacheBehavior:
+          TargetOriginId: site
+          ViewerProtocolPolicy: redirect-to-https
+          Compress: true
+          # AWS managed "CachingOptimized" policy
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+          FunctionAssociations:
+            - EventType: viewer-request
+              FunctionARN: !GetAtt SiteRouterFunction.FunctionMetadata.FunctionARN
+
+  # /abs/<arxiv id> and /pdf/<arxiv id> serve the landing page (which converts that
+  # paper); directory URLs like /papers/ serve their index.html.
+  SiteRouterFunction:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub "${AWS::StackName}-site-router"
+      AutoPublish: true
+      FunctionConfig:
+        Comment: Pretty URLs for the landing site
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        function handler(event) {
+          var r = event.request, u = r.uri;
+          if (/^\/(abs|pdf)\/./.test(u)) { r.uri = '/index.html'; return r; }
+          if (u.endsWith('/')) { r.uri = u + 'index.html'; return r; }
+          // /terms -> /terms/ (any path whose last part has no extension), /papers/2201.11903 -> /papers/2201.11903/
+          if (!/\.[^\/]*$/.test(u) || /^\/papers\/[0-9]{4}\.[0-9]{4,5}$/.test(u)) {
+            return { statusCode: 301, statusDescription: 'Moved Permanently',
+                     headers: { location: { value: u + '/' } } };
+          }
+          return r;
+        }
+
+  # ---------- Custom domain (only when DomainName is set) ----------
+  Certificate:
+    Type: AWS::CertificateManager::Certificate
+    Condition: HasDomain
+    Properties:
+      DomainName: !Ref DomainName
+      SubjectAlternativeNames:
+        - !Sub "www.${DomainName}"
+        - !Sub "api.${DomainName}"
+      ValidationMethod: DNS
+      DomainValidationOptions:
+        - DomainName: !Ref DomainName
+          HostedZoneId: !Ref HostedZoneId
+        - DomainName: !Sub "www.${DomainName}"
+          HostedZoneId: !Ref HostedZoneId
+        - DomainName: !Sub "api.${DomainName}"
+          HostedZoneId: !Ref HostedZoneId
+
+  SiteDnsRecords:
+    Type: AWS::Route53::RecordSetGroup
+    Condition: HasDomain
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      RecordSets:
+        - Name: !Ref DomainName
+          Type: A
+          AliasTarget: &cfAlias
+            DNSName: !GetAtt SiteDistribution.DomainName
+            HostedZoneId: Z2FDTNDATAQYW2  # fixed zone ID for all CloudFront distributions
+        - Name: !Ref DomainName
+          Type: AAAA
+          AliasTarget: *cfAlias
+        - Name: !Sub "www.${DomainName}"
+          Type: A
+          AliasTarget: *cfAlias
+        - Name: !Sub "www.${DomainName}"
+          Type: AAAA
+          AliasTarget: *cfAlias
+
+  ApiDomain:
+    Type: AWS::ApiGatewayV2::DomainName
+    Condition: HasDomain
+    Properties:
+      DomainName: !Sub "api.${DomainName}"
+      DomainNameConfigurations:
+        - CertificateArn: !Ref Certificate
+          EndpointType: REGIONAL
+          SecurityPolicy: TLS_1_2
+
+  ApiDomainMapping:
+    Type: AWS::ApiGatewayV2::ApiMapping
+    Condition: HasDomain
+    Properties:
+      DomainName: !Ref ApiDomain
+      ApiId: !Ref Api
+      Stage: !Ref Api.Stage
+      ApiMappingKey: v1   # keeps paths identical: https://api.<domain>/v1/...
+
+  ApiDnsRecord:
+    Type: AWS::Route53::RecordSet
+    Condition: HasDomain
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Sub "api.${DomainName}"
+      Type: A
+      AliasTarget:
+        DNSName: !GetAtt ApiDomain.RegionalDomainName
+        HostedZoneId: !GetAtt ApiDomain.RegionalHostedZoneId
+
+  # ---------- Email (SES) for sign-in links ----------
+  MailIdentity:
+    Type: AWS::SES::EmailIdentity
+    Condition: HasDomain
+    Properties:
+      EmailIdentity: !Ref DomainName
+
+  MailDnsRecords:
+    Type: AWS::Route53::RecordSetGroup
+    Condition: HasDomain
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      RecordSets:
+        - Name: !GetAtt MailIdentity.DkimDNSTokenName1
+          Type: CNAME
+          TTL: "1800"
+          ResourceRecords: [!GetAtt MailIdentity.DkimDNSTokenValue1]
+        - Name: !GetAtt MailIdentity.DkimDNSTokenName2
+          Type: CNAME
+          TTL: "1800"
+          ResourceRecords: [!GetAtt MailIdentity.DkimDNSTokenValue2]
+        - Name: !GetAtt MailIdentity.DkimDNSTokenName3
+          Type: CNAME
+          TTL: "1800"
+          ResourceRecords: [!GetAtt MailIdentity.DkimDNSTokenValue3]
+        - Name: !Sub "_dmarc.${DomainName}"
+          Type: TXT
+          TTL: "3600"
+          ResourceRecords: ['"v=DMARC1; p=none;"']
+
+  SiteBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref SiteBucket
+      PolicyDocument:
+        Statement:
+          - Effect: Allow
+            Principal: {Service: cloudfront.amazonaws.com}
+            Action: s3:GetObject
+            Resource: !Sub "${SiteBucket.Arn}/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${SiteDistribution}"
+
+  # ---------- API ----------
+  Api:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: v1
+      CorsConfiguration:
+        AllowOrigins: ["*"]
+        AllowHeaders: ["Content-Type", "X-Api-Key"]
+        AllowMethods: ["GET", "POST", "OPTIONS"]
+
+  # ---------- Functions ----------
+  RequestUploadFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handler.request_upload
+      CodeUri: .
+      Runtime: python3.12
+      Policies:
+        - S3CrudPolicy: {BucketName: !Ref FilesBucket}
+        - DynamoDBCrudPolicy: {TableName: !Ref JobsTable}
+        - DynamoDBReadPolicy: {TableName: !Ref UsersTable}
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /convert
+            Method: POST
+
+  StartConversionFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      # Runs from the converter image: it needs PyMuPDF (too big for a zip Lambda) to count pages.
+      PackageType: Image
+      ImageConfig:
+        Command: ["handler.start_conversion"]
+      MemorySize: 512
+      Timeout: 60
+      Environment:
+        Variables:
+          CONVERT_FUNCTION: !Ref ConvertFn
+      Policies:
+        - S3ReadPolicy: {BucketName: !Ref FilesBucket}
+        - DynamoDBCrudPolicy: {TableName: !Ref JobsTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref UsersTable}
+        - LambdaInvokePolicy: {FunctionName: !Ref ConvertFn}
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /jobs/{id}/start
+            Method: POST
+    Metadata:
+      DockerTag: converter
+      DockerContext: .
+      Dockerfile: Dockerfile
+
+  ConvertFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      PackageType: Image
+      MemorySize: 2048   # OCR (RapidOCR/onnxruntime) needs headroom
+      Timeout: 900
+      Policies:
+        - S3CrudPolicy: {BucketName: !Ref FilesBucket}
+        - DynamoDBCrudPolicy: {TableName: !Ref JobsTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref UsersTable}
+    Metadata:
+      DockerTag: converter
+      DockerContext: .
+      Dockerfile: Dockerfile
+
+  GetJobFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handler.get_job
+      CodeUri: .
+      Runtime: python3.12
+      Policies:
+        - S3ReadPolicy: {BucketName: !Ref FilesBucket}
+        - DynamoDBReadPolicy: {TableName: !Ref JobsTable}
+        - DynamoDBReadPolicy: {TableName: !Ref UsersTable}
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /jobs/{id}
+            Method: GET
+
+  GetAccountFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handler.get_account
+      CodeUri: .
+      Runtime: python3.12
+      Policies:
+        - DynamoDBReadPolicy: {TableName: !Ref UsersTable}
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /me
+            Method: GET
+
+  ArxivFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handler.request_arxiv
+      CodeUri: .
+      Runtime: python3.12
+      Timeout: 60
+      Policies:
+        - S3CrudPolicy: {BucketName: !Ref FilesBucket}
+        - DynamoDBCrudPolicy: {TableName: !Ref JobsTable}
+        - DynamoDBReadPolicy: {TableName: !Ref UsersTable}
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /convert/arxiv
+            Method: POST
+
+  # ---------- Email sign-in ----------
+  LoginFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: auth.request_login
+      CodeUri: .
+      Runtime: python3.12
+      Environment:
+        Variables:
+          SITE_URL: !If [HasSiteUrl, !Ref SiteUrl, !If [HasDomain, !Sub "https://${DomainName}", !Sub "https://${SiteDistribution.DomainName}"]]
+          MAIL_FROM: !If [HasDomain, !Sub "no-reply@${DomainName}", ""]
+          SITE_NAME: !If [HasDomain, !Ref DomainName, "pdf2epub"]
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref UsersTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref JobsTable}
+        - Statement:
+            - Effect: Allow
+              Action: ses:SendEmail
+              Resource: !Sub "arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/*"
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /login
+            Method: POST
+
+  WeeklyReportFn:
+    Type: AWS::Serverless::Function
+    Condition: HasReportEmail
+    Properties:
+      Handler: reports.weekly_report
+      CodeUri: .
+      Runtime: python3.12
+      Timeout: 120
+      Environment:
+        Variables:
+          REPORT_EMAIL: !Ref ReportEmail
+          MAIL_FROM: !If [HasDomain, !Sub "no-reply@${DomainName}", ""]
+          SITE_NAME: !If [HasDomain, !Ref DomainName, "pdf2epub"]
+      Policies:
+        - DynamoDBReadPolicy: {TableName: !Ref UsersTable}
+        - DynamoDBReadPolicy: {TableName: !Ref JobsTable}
+        - Statement:
+            - Effect: Allow
+              Action: ses:SendEmail
+              Resource: !Sub "arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/*"
+      Events:
+        Weekly:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: "cron(0 9 ? * MON *)"   # Mondays 09:00
+            ScheduleExpressionTimezone: America/New_York
+
+  VerifyLoginFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: auth.verify_login
+      CodeUri: .
+      Runtime: python3.12
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref JobsTable}
+        - DynamoDBReadPolicy: {TableName: !Ref UsersTable}
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /login/verify
+            Method: POST
+
+  # ---------- Stripe ----------
+  CreateApiKeyFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: stripe_webhook.create_api_key
+      CodeUri: .
+      Runtime: python3.12
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref UsersTable}
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /signup
+            Method: POST
+
+  CreateCheckoutFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: stripe_webhook.create_checkout
+      CodeUri: .
+      Runtime: python3.12
+      Environment:
+        Variables:
+          SITE_URL: !If [HasSiteUrl, !Ref SiteUrl, !If [HasDomain, !Sub "https://${DomainName}", !Sub "https://${SiteDistribution.DomainName}"]]
+      Policies:
+        - DynamoDBReadPolicy: {TableName: !Ref UsersTable}
+        - SSMParameterWithSlashPrefixReadPolicy: {ParameterName: !Sub "${SsmPrefix}/stripe_secret_key"}
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /buy
+            Method: POST
+
+  StripeWebhookFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: stripe_webhook.handle_webhook
+      CodeUri: .
+      Runtime: python3.12
+      Policies:
+        - SSMParameterWithSlashPrefixReadPolicy: {ParameterName: !Sub "${SsmPrefix}/stripe_webhook_secret"}
+        - DynamoDBCrudPolicy: {TableName: !Ref UsersTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref JobsTable}  # idempotency markers
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /stripe/webhook
+            Method: POST
+
+Outputs:
+  ApiUrl:
+    Description: API endpoint
+    Value: !If
+      - HasDomain
+      - !Sub "https://api.${DomainName}/v1"
+      - !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com/v1"
+  BucketName:
+    Value: !Ref FilesBucket
+  SiteBucketName:
+    Value: !Ref SiteBucket
+  SiteDistributionId:
+    Value: !Ref SiteDistribution
+  SiteUrl:
+    Description: Landing page URL
+    Value: !If [HasSiteUrl, !Ref SiteUrl, !If [HasDomain, !Sub "https://${DomainName}", !Sub "https://${SiteDistribution.DomainName}"]]
+  StripeWebhookUrl:
+    Description: Paste this into Stripe Dashboard -> Developers -> Webhooks
+    Value: !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com/v1/stripe/webhook"

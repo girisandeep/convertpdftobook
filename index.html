@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ConvertPDFtoBook — Read PDFs and arXiv papers on your e-reader</title>
+<meta name="description" content="Convert academic papers and PDFs to beautifully structured EPUBs. Equations, tables, figures — all preserved. Read on Kindle, iPad, Kobo.">
+<link rel="canonical" href="https://convertpdftobook.com/">
+<meta property="og:title" content="Read PDFs and arXiv papers on your e-reader">
+<meta property="og:description" content="Convert PDFs and arXiv papers to reflowable EPUBs for Kindle, Kobo and phones. First 50 pages free.">
+<meta property="og:url" content="https://convertpdftobook.com/">
+<meta property="og:type" content="website">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#fafaf9;--fg:#1c1917;--muted:#78716c;--accent:#b45309;--accent-hover:#92400e;
+  --card:#fff;--border:#e7e5e4;--code-bg:#f5f5f4;
+  --radius:10px;--max:720px;
+}
+@media(prefers-color-scheme:dark){
+  :root{
+    --bg:#1c1917;--fg:#fafaf9;--muted:#a8a29e;--accent:#f59e0b;--accent-hover:#fbbf24;
+    --card:#292524;--border:#44403c;--code-bg:#292524;
+  }
+}
+html{font-size:17px;scroll-behavior:smooth}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--fg);line-height:1.6;-webkit-font-smoothing:antialiased}
+a{color:var(--accent);text-decoration:none}
+a:hover{color:var(--accent-hover);text-decoration:underline}
+
+/* Layout */
+.container{max-width:var(--max);margin:0 auto;padding:0 1.5rem}
+section{padding:4rem 0}
+section+section{border-top:1px solid var(--border)}
+
+/* Nav */
+nav{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--border);z-index:10;padding:.8rem 0}
+nav .container{display:flex;align-items:center;justify-content:space-between}
+nav .logo{font-weight:700;font-size:1.1rem;letter-spacing:-.02em}
+nav .logo span{color:var(--accent)}
+nav .links{display:flex;gap:1.5rem;font-size:.9rem}
+nav .links a{color:var(--muted)}
+nav .links a:hover{color:var(--fg);text-decoration:none}
+
+/* Hero */
+.hero{padding:5rem 0 3rem;text-align:center}
+.hero h1{font-size:2.6rem;line-height:1.15;letter-spacing:-.03em;font-weight:800;margin-bottom:1rem}
+.hero h1 em{font-style:normal;color:var(--accent)}
+.hero .subtitle{font-size:1.15rem;color:var(--muted);max-width:520px;margin:0 auto 2.5rem}
+.hero .badges{display:flex;gap:.6rem;justify-content:center;flex-wrap:wrap;margin-bottom:2.5rem}
+.badge{display:inline-flex;align-items:center;gap:.35rem;padding:.3rem .7rem;border-radius:20px;font-size:.8rem;font-weight:500;background:var(--code-bg);border:1px solid var(--border);color:var(--muted)}
+
+/* Drop zone */
+.dropzone{
+  border:2px dashed var(--border);border-radius:var(--radius);
+  padding:3rem 2rem;text-align:center;cursor:pointer;
+  transition:border-color .2s,background .2s;
+  max-width:480px;margin:0 auto;
+}
+.dropzone:hover,.dropzone.active{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 5%,transparent)}
+.dropzone .icon{font-size:2.5rem;margin-bottom:.5rem}
+.dropzone p{color:var(--muted);font-size:.95rem}
+.dropzone .browse{color:var(--accent);font-weight:600;cursor:pointer}
+.dropzone input[type=file]{display:none}
+
+/* Progress */
+.progress-area{max-width:480px;margin:1.5rem auto 0;display:none}
+.progress-area.show{display:block}
+.progress-bar{height:6px;background:var(--border);border-radius:3px;overflow:hidden;margin-bottom:.5rem}
+.progress-bar .fill{height:100%;background:var(--accent);border-radius:3px;width:0;transition:width .3s}
+.progress-status{font-size:.85rem;color:var(--muted);text-align:center}
+.download-btn{
+  display:inline-block;margin-top:1rem;padding:.6rem 1.5rem;
+  background:var(--accent);color:#fff;border-radius:var(--radius);font-weight:600;font-size:.95rem;
+  border:none;cursor:pointer;text-decoration:none;
+}
+.download-btn:hover{background:var(--accent-hover);color:#fff;text-decoration:none}
+.result-area{text-align:center;margin-top:1rem;display:none}
+.result-area.show{display:block}
+
+/* Before/After */
+.comparison{display:grid;grid-template-columns:1fr 1fr;gap:1.5rem;margin-top:2rem}
+@media(max-width:600px){.comparison{grid-template-columns:1fr}}
+.comp-card{border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
+.comp-card .label{padding:.5rem 1rem;font-size:.8rem;font-weight:600;text-transform:uppercase;letter-spacing:.05em}
+.comp-card.before .label{background:#fecaca;color:#991b1b}
+.comp-card.after .label{background:#bbf7d0;color:#166534}
+@media(prefers-color-scheme:dark){
+  .comp-card.before .label{background:#450a0a;color:#fca5a5}
+  .comp-card.after .label{background:#052e16;color:#86efac}
+}
+.comp-card .content{padding:1rem;font-size:.85rem;line-height:1.5;font-family:"Courier New",monospace;color:var(--muted);white-space:pre-wrap}
+
+/* Features */
+.features{display:grid;grid-template-columns:1fr 1fr;gap:1.2rem;margin-top:2rem}
+@media(max-width:600px){.features{grid-template-columns:1fr}}
+.feature{padding:1.2rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--card)}
+.feature .title{font-weight:600;margin-bottom:.3rem;font-size:.95rem}
+.feature .desc{color:var(--muted);font-size:.85rem;line-height:1.5}
+
+/* Pricing */
+.pricing-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:1rem;margin-top:2rem}
+@media(max-width:600px){.pricing-grid{grid-template-columns:1fr}}
+.price-card{border:1px solid var(--border);border-radius:var(--radius);padding:1.5rem;text-align:center;background:var(--card)}
+.price-card.popular{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.price-card .plan{font-weight:600;font-size:1rem;margin-bottom:.3rem}
+.price-card .amount{font-size:2rem;font-weight:800;letter-spacing:-.02em}
+.price-card .amount small{font-size:.9rem;font-weight:400;color:var(--muted)}
+.price-card .per-page{font-size:.85rem;color:var(--muted);margin-bottom:1rem}
+.price-card .cta{
+  display:block;padding:.5rem;border-radius:var(--radius);font-weight:600;font-size:.9rem;
+  border:1px solid var(--border);color:var(--fg);cursor:pointer;background:transparent;width:100%;
+}
+.price-card.popular .cta{background:var(--accent);color:#fff;border-color:var(--accent)}
+.price-card .cta:hover{opacity:.85}
+.price-card .note{font-size:.75rem;color:var(--muted);margin-top:.8rem}
+
+/* API */
+.code-block{background:var(--code-bg);border:1px solid var(--border);border-radius:var(--radius);padding:1rem 1.2rem;font-family:"SF Mono",Menlo,Consolas,monospace;font-size:.82rem;line-height:1.6;overflow-x:auto;margin-top:1.5rem;white-space:pre;color:var(--fg)}
+.code-comment{color:var(--muted)}
+
+/* FAQ */
+details{border-bottom:1px solid var(--border);padding:1rem 0}
+details summary{cursor:pointer;font-weight:600;font-size:.95rem;list-style:none}
+details summary::before{content:"+";display:inline-block;width:1.5rem;color:var(--muted);font-weight:400}
+details[open] summary::before{content:"\2212"}
+details .answer{padding:.5rem 0 .5rem 1.5rem;color:var(--muted);font-size:.9rem;line-height:1.6}
+
+/* Footer */
+footer{padding:2rem 0;border-top:1px solid var(--border);text-align:center;font-size:.8rem;color:var(--muted)}
+footer a{color:var(--muted)}
+
+/* arXiv */
+.arxiv{display:flex;gap:.5rem;justify-content:center;margin-top:1rem}
+.arxiv input{flex:1;max-width:440px;padding:.55rem .8rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--card);color:var(--fg);font-size:.9rem}
+.arxiv button{padding:.55rem 1rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--card);color:var(--fg);font-weight:600;cursor:pointer;font-size:.9rem}
+.arxiv button:hover{border-color:var(--accent)}
+
+/* Account */
+.account{margin-top:1.5rem;font-size:.85rem;color:var(--muted);text-align:center}
+.account form{display:flex;gap:.5rem;justify-content:center;flex-wrap:wrap;margin-top:.5rem}
+.account input[type=email]{padding:.55rem .8rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--card);color:var(--fg);font-size:.9rem;min-width:240px}
+.account button{padding:.55rem 1rem;border-radius:var(--radius);border:1px solid var(--accent);background:var(--accent);color:#fff;font-weight:600;cursor:pointer;font-size:.9rem}
+.account .linkbtn{background:none;border:none;color:var(--accent);cursor:pointer;font-size:.85rem;padding:0}
+.notice{margin:1rem auto 0;max-width:520px;padding:.7rem 1rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--card);font-size:.9rem;text-align:center;display:none}
+.notice.show{display:block}
+.hidden{display:none !important}
+
+/* Utility */
+h2{font-size:1.6rem;font-weight:700;letter-spacing:-.02em}
+.section-sub{color:var(--muted);margin-top:.3rem;font-size:.95rem}
+.text-center{text-align:center}
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="container">
+    <a class="logo" href="/" style="color:var(--fg);text-decoration:none">ConvertPDF<span>to</span>Book</a>
+    <div class="links">
+      <a href="/papers/">Free samples</a>
+      <a href="#features">Features</a>
+      <a href="#pricing">Pricing</a>
+      <a href="#api">API</a>
+      <a href="https://github.com/girisandeep/pdf2epub">GitHub</a>
+    </div>
+  </div>
+</nav>
+
+<!-- Hero -->
+<section class="hero">
+  <div class="container">
+    <h1>Read PDFs on your<br><em>e-reader</em></h1>
+    <p class="subtitle">Convert academic papers, textbooks, and documents to beautifully structured EPUBs. Equations, tables, figures, footnotes — all preserved.</p>
+    <div class="badges">
+      <span class="badge">Equations &amp; math</span>
+      <span class="badge">Tables preserved</span>
+      <span class="badge">Figure captions</span>
+      <span class="badge">Footnotes linked</span>
+      <span class="badge">Dark mode ready</span>
+      <span class="badge">Reflowable text</span>
+    </div>
+
+    <div class="dropzone" id="dropzone">
+      <div class="icon">&#128196;</div>
+      <p><strong>Drop a PDF here</strong> or <span class="browse">browse</span></p>
+      <p>First paper free &middot; 50 pages on signup</p>
+      <input type="file" id="fileInput" accept=".pdf">
+    </div>
+    <form class="arxiv" id="arxivForm">
+      <input type="text" id="arxivInput" placeholder="…or paste an arXiv link, e.g. arxiv.org/abs/1706.03762" autocomplete="off">
+      <button type="submit" id="arxivBtn">Convert</button>
+    </form>
+    <p style="margin-top:.6rem;font-size:.8rem;color:var(--muted)">Tip: replace <code>arxiv.org</code> with <code>convertpdftobook.com</code> in any paper link &middot; <a href="/papers/">Download free sample EPUBs</a></p>
+
+    <div class="progress-area" id="progressArea">
+      <div class="progress-bar"><div class="fill" id="progressFill"></div></div>
+      <div class="progress-status" id="progressStatus">Uploading...</div>
+    </div>
+
+    <div class="result-area" id="resultArea">
+      <a class="download-btn" id="downloadBtn" href="#">Download EPUB</a>
+      <p style="margin-top:.5rem;font-size:.8rem;color:var(--muted)" id="resultInfo"></p>
+    </div>
+
+    <div class="notice" id="notice"></div>
+
+    <div class="account" id="account">
+      <div id="signupBox">
+        <div>Get <strong>50 free pages</strong> (your first paper, free) &mdash; enter your email to create an account.</div>
+        <form id="signupForm">
+          <input type="email" id="signupEmail" placeholder="you@university.edu" required>
+          <button type="submit">Get API key</button>
+        </form>
+        <div style="font-size:.75rem;margin-top:.3rem">By signing up you agree to the <a href="/terms/">Terms</a> and <a href="/privacy/">Privacy Policy</a>.</div>
+        <div style="margin-top:.4rem">Already have an account? <button class="linkbtn" id="loginBtn" type="button">Email me a sign-in link</button>
+          &middot; <button class="linkbtn" id="haveKeyBtn" type="button">Use an API key</button></div>
+      </div>
+      <div id="accountBox" class="hidden">
+        <span id="creditsText">&hellip;</span> &middot;
+        <button class="linkbtn" id="showKeyBtn" type="button">Show API key</button> &middot;
+        <button class="linkbtn" id="logoutBtn" type="button">Sign out</button>
+        <div id="keyText" class="hidden" style="margin-top:.4rem;font-family:monospace;user-select:all"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Before / After -->
+<section>
+  <div class="container">
+    <h2 class="text-center">Calibre vs. ConvertPDFtoBook</h2>
+    <p class="section-sub text-center">Same PDF, different results</p>
+    <div class="comparison">
+      <div class="comp-card before">
+        <div class="label">Calibre output</div>
+        <div class="content">reward be r e t . The policy
+sub-system is trained to max-
+imize the sum of these two
+rewards r t = r i t , with r e t
+mostly (if not always) zero.
+
+t + re
+
+ri ri t t ICM ICM ˆφ(st+1)
+Inverse aˆt Model st st+1
+φ(st) φ(st+1) Forward E
+Model at at+1 re t + ri re
+t+1 + ri at st st+1 t t+1</div>
+      </div>
+      <div class="comp-card after">
+        <div class="label">ConvertPDFtoBook output</div>
+        <div class="content">reward be r&#7497;&#8346;. The policy
+sub-system is trained to
+maximize the sum of these
+two rewards r&#8346; = r&#8305;&#8346;, with
+r&#7497;&#8346; mostly (if not always)
+zero.
+
+  [equation image: r&#8305;&#8346; + r&#7497;&#8346;]
+
+Figure 2. The agent in state
+s&#8346; interacts with the
+environment by executing an
+action a&#8346; sampled from its
+current policy &#960;...</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Features -->
+<section id="features">
+  <div class="container">
+    <h2 class="text-center">Built for academic papers</h2>
+    <p class="section-sub text-center">Not just a text extractor — a layout-aware converter</p>
+    <div class="features">
+      <div class="feature">
+        <div class="title">Equations as images</div>
+        <div class="desc">Math rendered as crisp images with alt text. No garbled LaTeX fragments on your Kindle.</div>
+      </div>
+      <div class="feature">
+        <div class="title">Tables preserved</div>
+        <div class="desc">Borderless and complex tables detected via ML. Scrollable on mobile, headers intact.</div>
+      </div>
+      <div class="feature">
+        <div class="title">Figures with captions</div>
+        <div class="desc">Images extracted at full resolution. Captions linked to figures. Alt text for accessibility.</div>
+      </div>
+      <div class="feature">
+        <div class="title">Smart structure</div>
+        <div class="desc">Headings, lists, footnotes, and cross-references extracted from PDF outline or heuristics.</div>
+      </div>
+      <div class="feature">
+        <div class="title">Headers/footers removed</div>
+        <div class="desc">Running heads, page numbers, and repeated conference names stripped automatically.</div>
+      </div>
+      <div class="feature">
+        <div class="title">Multi-column handled</div>
+        <div class="desc">Two-column paper layouts merged into clean reflowable prose. No duplicated text.</div>
+      </div>
+      <div class="feature">
+        <div class="title">Dark mode CSS</div>
+        <div class="desc">Every EPUB includes a dark-mode stylesheet. Looks great on any e-reader, day or night.</div>
+      </div>
+      <div class="feature">
+        <div class="title">Open source</div>
+        <div class="desc">AGPL-licensed. Run it locally, self-host it, or use our API. Your PDFs never leave your machine if you prefer.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Pricing -->
+<section id="pricing">
+  <div class="container">
+    <h2 class="text-center">Simple pricing</h2>
+    <p class="section-sub text-center">Pay per page. No subscriptions. Credits never expire.</p>
+    <div class="pricing-grid">
+      <div class="price-card">
+        <div class="plan">Starter</div>
+        <div class="amount">$2 <small>USD</small></div>
+        <div class="per-page">100 pages &middot; $0.02/page</div>
+        <button class="cta" onclick="buyCredits('100')">Buy credits</button>
+        <div class="note">~6 papers</div>
+      </div>
+      <div class="price-card popular">
+        <div class="plan">Researcher</div>
+        <div class="amount">$8 <small>USD</small></div>
+        <div class="per-page">500 pages &middot; $0.016/page</div>
+        <button class="cta" onclick="buyCredits('500')">Buy credits</button>
+        <div class="note">~33 papers</div>
+      </div>
+      <div class="price-card">
+        <div class="plan">Lab</div>
+        <div class="amount">$25 <small>USD</small></div>
+        <div class="per-page">2,000 pages &middot; $0.0125/page</div>
+        <button class="cta" onclick="buyCredits('2000')">Buy credits</button>
+        <div class="note">~130 papers</div>
+      </div>
+    </div>
+    <p class="text-center" style="margin-top:1.5rem;font-size:.85rem;color:var(--muted)">
+      50 free pages on signup &middot; Failed conversions refunded automatically &middot; <a href="/refunds/">Refund policy</a><br>Self-host for free with the <a href="https://github.com/girisandeep/pdf2epub">open-source CLI</a>
+    </p>
+  </div>
+</section>
+
+<!-- API -->
+<section id="api">
+  <div class="container">
+    <h2 class="text-center">API for developers</h2>
+    <p class="section-sub text-center">Three calls. That's it.</p>
+    <div class="code-block"><span class="code-comment"># 1. Get an upload URL</span>
+curl -X POST https://api.pdf2epub.com/v1/convert \
+  -H "X-Api-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{"filename": "attention.pdf"}'
+<span class="code-comment"># {"job_id": "a1b2c3", "upload_url": "https://s3...presigned..."}</span>
+
+<span class="code-comment"># 2. Upload your PDF &amp; start conversion</span>
+curl -T attention.pdf -H "Content-Type: application/pdf" "$UPLOAD_URL"
+curl -X POST https://api.pdf2epub.com/v1/jobs/a1b2c3/start \
+  -H "X-Api-Key: $KEY"
+<span class="code-comment"># {"status": "converting", "page_count": 15, "credits_charged": 15}</span>
+
+<span class="code-comment"># Or skip 1-2: fetch straight from arXiv, then start the job</span>
+curl -X POST https://api.pdf2epub.com/v1/convert/arxiv \
+  -H "X-Api-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{"arxiv": "https://arxiv.org/abs/1706.03762"}'
+
+<span class="code-comment"># 3. Get the result</span>
+curl https://api.pdf2epub.com/v1/jobs/a1b2c3 -H "X-Api-Key: $KEY"
+<span class="code-comment"># {"status": "completed", "download_url": "https://s3...presigned..."}</span></div>
+  </div>
+</section>
+
+<!-- FAQ -->
+<section id="faq">
+  <div class="container">
+    <h2 class="text-center">FAQ</h2>
+    <div style="margin-top:1.5rem">
+      <details>
+        <summary>How is this different from Calibre?</summary>
+        <div class="answer">Calibre treats PDFs as flat text streams — it doesn't understand columns, tables, figures, or equations. We use layout analysis and ML table detection to produce properly structured EPUBs with headings, linked footnotes, figure captions, and equation images. The difference is especially dramatic on academic papers.</div>
+      </details>
+      <details>
+        <summary>What about scanned PDFs?</summary>
+        <div class="answer">Yes. If a PDF page contains only images (a scan), we apply OCR automatically (RapidOCR). The text quality depends on the scan resolution — 300 DPI or higher works best.</div>
+      </details>
+      <details>
+        <summary>Are my PDFs stored?</summary>
+        <div class="answer">Uploaded PDFs are automatically deleted after 24 hours. Generated EPUBs are kept for 7 days, then deleted. We never read, analyze, or share your documents. Or just use the open-source CLI locally — your files never leave your machine.</div>
+      </details>
+      <details>
+        <summary>Can I self-host this?</summary>
+        <div class="answer">Absolutely. The converter is open source (AGPL). Install with <code>pip install pdf2epub3</code> and run <code>pdf2epub paper.pdf</code>.</div>
+      </details>
+      <details>
+        <summary>What e-readers are supported?</summary>
+        <div class="answer">The output is standard EPUB 3 with EPUB 2 NCX fallback. It works on Kindle (via Send to Kindle), Apple Books, Google Play Books, Kobo, and any EPUB reader. Dark mode is included.</div>
+      </details>
+      <details>
+        <summary>What about DRM-protected PDFs?</summary>
+        <div class="answer">Password-protected PDFs are rejected. We don't bypass any DRM or access controls.</div>
+      </details>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="container">
+    <p>
+      <a href="https://github.com/girisandeep/pdf2epub">GitHub</a> &middot;
+      <a href="#api">API</a> &middot;
+      <a href="#pricing">Pricing</a> &middot;
+      <a href="/privacy/">Privacy</a> &middot;
+      <a href="/terms/">Terms</a> &middot;
+      <a href="/refunds/">Refunds</a> &middot;
+      <a href="mailto:reachus@cloudxlab.com">Contact</a>
+    </p>
+    <p style="margin-top:.4rem">Guides: <a href="/pdf-to-epub/">PDF to EPUB</a> &middot; <a href="/pdf-to-kindle/">PDF to Kindle</a> &middot;
+      <a href="/pdf-to-kobo/">PDF to Kobo</a> &middot; <a href="/arxiv-to-epub/">arXiv to EPUB</a> &middot; <a href="/papers/">Free sample EPUBs</a></p>
+    <p style="margin-top:.4rem">Powered by <a href="https://github.com/girisandeep/pdf2epub">pdf2epub</a>, our open-source converter. <a href="https://github.com/girisandeep/convertpdftobook">Source code of this service</a> (AGPL-3.0)</p>
+  </div>
+</footer>
+
+<script>
+// deploy.sh replaces the placeholder below with the deployed API URL.
+const API_RAW = '__API_URL__';
+const API = API_RAW.startsWith('__') ? '' : API_RAW;
+
+const dropzone = document.getElementById('dropzone');
+const fileInput = document.getElementById('fileInput');
+const progressArea = document.getElementById('progressArea');
+const progressFill = document.getElementById('progressFill');
+const progressStatus = document.getElementById('progressStatus');
+const resultArea = document.getElementById('resultArea');
+const downloadBtn = document.getElementById('downloadBtn');
+const resultInfo = document.getElementById('resultInfo');
+
+dropzone.addEventListener('click', () => fileInput.click());
+dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('active'); });
+dropzone.addEventListener('dragleave', () => dropzone.classList.remove('active'));
+dropzone.addEventListener('drop', e => {
+  e.preventDefault();
+  dropzone.classList.remove('active');
+  const file = e.dataTransfer.files[0];
+  if (file && file.name.toLowerCase().endsWith('.pdf')) handleFile(file);
+});
+fileInput.addEventListener('change', () => {
+  if (fileInput.files[0]) handleFile(fileInput.files[0]);
+});
+
+function ready() {
+  if (!API) {
+    showProgress('This is a demo. Deploy the service to enable conversion.', 100);
+    return false;
+  }
+  if (!getKey()) {
+    showNotice('Enter your email below to get 50 free pages first.');
+    document.getElementById('signupEmail').focus();
+    return false;
+  }
+  dropzone.style.display = 'none';
+  resultArea.classList.remove('show');
+  progressArea.classList.add('show');
+  return true;
+}
+
+function failed(err) {
+  showProgress(`Error: ${err.message}`, 0);
+  setTimeout(() => {
+    progressArea.classList.remove('show');
+    dropzone.style.display = '';
+  }, 6000);
+}
+
+async function handleFile(file) {
+  if (!ready()) return;
+  try {
+    showProgress('Requesting upload slot...', 10);
+    const convResp = await fetch(`${API}/convert`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Api-Key': getKey() },
+      body: JSON.stringify({ filename: file.name }),
+    });
+    const convData = await convResp.json();
+    if (!convResp.ok) throw new Error(convData.error);
+
+    showProgress('Uploading PDF...', 30);
+    const upResp = await fetch(convData.upload_url, {
+      method: 'PUT',
+      body: file,
+      headers: { 'Content-Type': 'application/pdf' },
+    });
+    if (!upResp.ok) throw new Error(`Upload failed (${upResp.status})`);
+
+    await runJob(convData.job_id);
+  } catch (err) { failed(err); }
+}
+
+async function handleArxiv(link) {
+  if (!ready()) return;
+  try {
+    showProgress('Fetching paper from arXiv...', 20);
+    const r = await fetch(`${API}/convert/arxiv`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Api-Key': getKey() },
+      body: JSON.stringify({ arxiv: link }),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error);
+    if (d.title) showProgress(`Fetched “${d.title}”`, 40);
+    await runJob(d.job_id);
+  } catch (err) { failed(err); }
+}
+
+// Start a job whose PDF is already in place, then poll until it finishes.
+async function runJob(jobId) {
+  showProgress('Starting conversion...', 50);
+  const startResp = await fetch(`${API}/jobs/${jobId}/start`, {
+    method: 'POST',
+    headers: { 'X-Api-Key': getKey() },
+  });
+  const startData = await startResp.json();
+  if (startResp.status === 402) {
+    refreshAccount();
+    throw new Error(`You're out of credits (this PDF has ${startData.page_count} pages). Buy credits below.`);
+  }
+  if (!startResp.ok) throw new Error(startData.error);
+  refreshAccount();
+
+  const nPages = startData.pages_to_convert || startData.page_count;
+  const progressMsg = startData.partial
+    ? `Converting first ${nPages} of ${startData.page_count} pages (not enough credits for all)...`
+    : `Converting ${nPages} pages...`;
+  showProgress(progressMsg, 60);
+
+  for (let i = 0; i < 120; i++) {
+    await sleep(3000);
+    const jobResp = await fetch(`${API}/jobs/${jobId}`, { headers: { 'X-Api-Key': getKey() } });
+    const job = await jobResp.json();
+
+    if (job.status === 'completed') {
+      showProgress('Done!', 100);
+      downloadBtn.href = job.download_url;
+      downloadBtn.download = job.epub_filename || 'document.epub';
+      if (job.partial) {
+        resultInfo.textContent = `Converted the first ${job.pages_to_convert} of ${job.page_count} pages.`;
+        showNotice(`You ran out of credits, so only the first ${job.pages_to_convert} of ${job.page_count} pages were converted. Buy credits below and convert again to get the full document.`);
+      } else {
+        resultInfo.textContent = (job.title ? `${job.title} · ` : '') + `${job.page_count} pages converted`;
+      }
+      resultArea.classList.add('show');
+      dropzone.style.display = '';
+      return;
+    } else if (job.status === 'failed') {
+      throw new Error(job.error || 'Conversion failed');
+    }
+    showProgress(progressMsg, 60 + Math.min(i, 30));
+  }
+  throw new Error('Conversion timed out');
+}
+
+document.getElementById('arxivForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const v = document.getElementById('arxivInput').value.trim();
+  if (!v) return;
+  if (!getKey()) pendingArxiv = v;   // convert right after signup
+  handleArxiv(v);
+});
+
+function showProgress(msg, pct) {
+  progressArea.classList.add('show');
+  progressStatus.textContent = msg;
+  progressFill.style.width = pct + '%';
+}
+
+function getKey() {
+  return localStorage.getItem('pdf2epub_key') || '';
+}
+
+function setKey(k) {
+  if (k) localStorage.setItem('pdf2epub_key', k); else localStorage.removeItem('pdf2epub_key');
+  refreshAccount();
+}
+
+function showNotice(msg) {
+  const n = document.getElementById('notice');
+  n.textContent = msg;
+  n.classList.add('show');
+}
+
+async function refreshAccount() {
+  const key = getKey();
+  document.getElementById('signupBox').classList.toggle('hidden', !!key);
+  document.getElementById('accountBox').classList.toggle('hidden', !key);
+  if (!key || !API) return;
+  try {
+    const r = await fetch(`${API}/me`, { headers: { 'X-Api-Key': key } });
+    if (r.status === 401) { showNotice('Saved API key is invalid; please sign up again.'); setKey(''); return; }
+    const me = await r.json();
+    document.getElementById('creditsText').textContent = `${me.credits} page credits` + (me.email ? ` (${me.email})` : '');
+    document.getElementById('keyText').textContent = key;
+  } catch (e) { /* offline; ignore */ }
+}
+
+document.getElementById('signupForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (!API) { showNotice('Deploy the service to enable signup.'); return; }
+  const email = document.getElementById('signupEmail').value.trim();
+  const r = await fetch(`${API}/signup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email }),
+  });
+  const d = await r.json();
+  if (r.status === 409) { await sendLoginLink(email); return; }
+  if (!r.ok) { showNotice(d.error || 'Signup failed'); return; }
+  setKey(d.api_key);
+  showNotice(`Account created with ${d.credits} free pages. You're signed in on this browser; on another device, use "Email me a sign-in link".`);
+  if (pendingArxiv) { const v = pendingArxiv; pendingArxiv = ''; handleArxiv(v); }
+});
+
+async function sendLoginLink(email) {
+  if (!API) return;
+  if (!email || !email.includes('@')) {
+    showNotice('Enter your email address in the box above, then click "Email me a sign-in link".');
+    document.getElementById('signupEmail').focus();
+    return;
+  }
+  const r = await fetch(`${API}/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email }),
+  });
+  const d = await r.json();
+  showNotice(r.ok ? `Check ${email} — ${d.message}` : (d.error || 'Could not send the sign-in link'));
+}
+document.getElementById('loginBtn').addEventListener('click', () =>
+  sendLoginLink(document.getElementById('signupEmail').value.trim()));
+
+// Arriving from a sign-in email
+(async function handleLoginLink() {
+  const params = new URLSearchParams(location.search);
+  const token = params.get('login');
+  if (!token || !API) return;
+  history.replaceState(null, '', location.pathname + location.hash);
+  const r = await fetch(`${API}/login/verify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token }),
+  });
+  const d = await r.json();
+  if (!r.ok) { showNotice(d.error || 'Sign-in failed'); return; }
+  setKey(d.api_key);
+  showNotice(`Signed in as ${d.email}. You have ${d.credits} page credits.`);
+})();
+document.getElementById('haveKeyBtn').addEventListener('click', () => {
+  const k = (prompt('Paste your API key (starts with p2e_)') || '').trim();
+  if (k) setKey(k);
+});
+document.getElementById('showKeyBtn').addEventListener('click', () => {
+  document.getElementById('keyText').classList.toggle('hidden');
+});
+document.getElementById('logoutBtn').addEventListener('click', () => setKey(''));
+
+async function buyCredits(pack) {
+  if (!API) { showNotice('Deploy the service first to enable payments.'); return; }
+  if (!getKey()) {
+    showNotice('Create a free account first (enter your email above), then buy credits.');
+    document.getElementById('signupEmail').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
+  }
+  const r = await fetch(`${API}/buy`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Api-Key': getKey() },
+    body: JSON.stringify({ pack }),
+  });
+  const d = await r.json();
+  if (!r.ok) { showNotice(d.error || 'Could not start checkout'); return; }
+  window.location.href = d.checkout_url;
+}
+
+// Returning from Stripe Checkout
+(function handleCheckoutReturn() {
+  const params = new URLSearchParams(location.search);
+  const status = params.get('checkout');
+  if (!status) return;
+  history.replaceState(null, '', location.pathname + location.hash);
+  if (status === 'success') {
+    showNotice('Payment received — thank you! Your credits will appear in a few seconds.');
+    // The webhook may land a moment after the redirect; poll briefly.
+    let n = 0;
+    const t = setInterval(() => { refreshAccount(); if (++n >= 5) clearInterval(t); }, 2000);
+  } else if (status === 'cancel') {
+    showNotice('Checkout cancelled. No charge was made.');
+  }
+})();
+
+// Arriving at /abs/<arxiv id> or /pdf/<arxiv id> (arxiv.org link with our domain swapped in)
+let pendingArxiv = '';
+(function handleArxivPath() {
+  const m = location.pathname.match(/^\/(?:abs|pdf)\/(.+?)(?:\.pdf)?\/?$/);
+  if (!m) return;
+  const id = decodeURIComponent(m[1]);
+  const link = `arxiv.org/abs/${id}`;
+  document.getElementById('arxivInput').value = link;
+  document.title = `arXiv:${id} → EPUB · convertpdftobook.com`;
+  if (!API) return;
+  if (!getKey()) {
+    pendingArxiv = link;
+    showNotice(`Enter your email below to get 50 free pages; arXiv:${id} will start converting right away.`);
+    document.getElementById('signupEmail').focus();
+    return;
+  }
+  // Convert automatically, but not again when the page is just reloaded.
+  const seen = `p2e_auto_${id}`;
+  if (sessionStorage.getItem(seen)) { document.getElementById('arxivBtn').focus(); return; }
+  sessionStorage.setItem(seen, '1');
+  handleArxiv(link);
+})();
+
+refreshAccount();
+
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+</script>
+<!-- Cloudflare Web Analytics (cookieless) --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "3f3d0c3fd965457d81c5a4b8b570922b"}'></script><!-- End Cloudflare Web Analytics -->
+</body>
+</html>
